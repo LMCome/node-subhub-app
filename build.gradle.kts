@@ -180,17 +180,9 @@ versionName = "1.0.0"
             }
         }
 
+        // 只输出单个 arm64-v8a APK（不再启用 ABI splits，由 defaultConfig.ndk.abiFilters 控制）
         if (isApp) {
             this as AppExtension
-
-            splits {
-                abi {
-                    isEnable = true
-                    isUniversalApk = false
-                    reset()
-                    include("arm64-v8a")
-                }
-            }
         }
 
         compileOptions {
