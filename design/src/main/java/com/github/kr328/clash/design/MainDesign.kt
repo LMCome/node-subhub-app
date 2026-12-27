@@ -37,6 +37,12 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         }
     }
 
+    suspend fun setProfileSubtext(text: String?) {
+        withContext(Dispatchers.Main) {
+            binding.profileSubtext = text
+        }
+    }
+
     suspend fun setClashRunning(running: Boolean) {
         withContext(Dispatchers.Main) {
             binding.clashRunning = running

@@ -1,5 +1,6 @@
 package com.github.kr328.clash
 
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -12,11 +13,15 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
+import androidx.lifecycle.lifecycleScope
 import com.github.kr328.clash.common.constants.Intents
+import com.github.kr328.clash.common.log.Log
 import com.github.kr328.clash.common.util.intent
 import com.github.kr328.clash.common.util.ticker
 import com.github.kr328.clash.design.MainDesign
 import com.github.kr328.clash.design.ui.ToastDuration
+import com.github.kr328.clash.service.DefaultSubscription
+import com.github.kr328.clash.service.model.Profile
 import com.github.kr328.clash.util.startClashService
 import com.github.kr328.clash.util.stopClashService
 import com.github.kr328.clash.util.withClash
@@ -24,18 +29,30 @@ import com.github.kr328.clash.util.withProfile
 import com.github.kr328.clash.core.bridge.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import com.github.kr328.clash.design.R as DesignR
+
+private const val AUTO_CHECK_PREFS = "auto_check"
+private const val AUTO_CHECK_LAST_AT = "last_check_at"
+private const val AUTO_CHECK_INTERVAL_MS = 60L * 60L * 1000L
 
 class MainActivity : BaseActivity<MainDesign>() {
     override suspend fun main() {
         val design = MainDesign(this)
 
+        lifecycleScope.launch { ensureDefaultProfile() }
+
         setContentDesign(design)
 
         design.fetch()
+
+        lifecycleScope.launch { maybeAutoCheckUpdate() }
 
         val ticker = ticker(TimeUnit.SECONDS.toMillis(1))
 
@@ -102,7 +119,81 @@ class MainActivity : BaseActivity<MainDesign>() {
         setHasProviders(providers.isNotEmpty())
 
         withProfile {
-            setProfileName(queryActive()?.name)
+            val active = queryActive()
+
+            setProfileName(active?.name)
+            setProfileSubtext(
+                active?.let {
+                    if (it.updatedAt > 0L) {
+                        getString(
+                            DesignR.string.format_profile_updated,
+                            it.name,
+                            SimpleDateFormat("M月d日 HH:mm", Locale.getDefault()).format(Date(it.updatedAt))
+                        )
+                    } else {
+                        getString(DesignR.string.profile_never_updated, it.name)
+                    }
+                }
+            )
+        }
+    }
+
+    private suspend fun ensureDefaultProfile() {
+        try {
+            val all = withProfile { queryAll() }
+            val existing = all.firstOrNull { it.source == DefaultSubscription.PRIMARY_URL }
+
+            // 已就绪：已导入、无待提交修改、间隔正确且已激活
+            if (existing != null && existing.imported && !existing.pending &&
+                existing.interval == DefaultSubscription.UPDATE_INTERVAL_MS && existing.active
+            ) return
+
+            val name = existing?.name?.takeIf { it.isNotBlank() }
+                ?: getString(DesignR.string.default_profile_name)
+            val uuid = existing?.uuid ?: withProfile {
+                create(Profile.Type.Url, name, DefaultSubscription.PRIMARY_URL, null)
+            }
+
+            withProfile {
+                patch(
+                    uuid,
+                    name,
+                    DefaultSubscription.PRIMARY_URL,
+                    DefaultSubscription.UPDATE_INTERVAL_MS,
+                    existing?.ageSecretKey
+                )
+            }
+            withProfile {
+                commit(uuid, null)
+            }
+
+            val profile = withProfile { queryByUUID(uuid) }
+
+            if (profile != null && profile.imported && !profile.active) {
+                withProfile { setActive(profile) }
+            }
+        } catch (e: Exception) {
+            Log.w("Ensure default profile failed: $e", e)
+        }
+    }
+
+    private suspend fun maybeAutoCheckUpdate() {
+        try {
+            val prefs = getSharedPreferences(AUTO_CHECK_PREFS, Context.MODE_PRIVATE)
+            val now = System.currentTimeMillis()
+
+            if (now - prefs.getLong(AUTO_CHECK_LAST_AT, 0L) < AUTO_CHECK_INTERVAL_MS) return
+
+            val active = withProfile { queryActive() } ?: return
+
+            if (active.type != Profile.Type.Url || !active.imported) return
+            if (active.source != DefaultSubscription.PRIMARY_URL) return
+
+            prefs.edit().putLong(AUTO_CHECK_LAST_AT, now).apply()
+
+            withProfile { update(active.uuid) }
+        } catch (e: Exception) {
+            Log.w("Auto check update failed: $e", e)
         }
     }
 

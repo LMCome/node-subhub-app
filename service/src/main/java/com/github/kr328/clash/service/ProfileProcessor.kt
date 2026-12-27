@@ -140,25 +140,44 @@ object ProfileProcessor {
         force: Boolean,
         callback: IFetchObserver?,
     ): FetchStatus? {
-        var subscriptionInfo: FetchStatus? = null
-        var cb = callback
+        val candidates = DefaultSubscription.candidatesFor(source)
+        var lastError: Exception? = null
 
-        Clash.fetchAndValid(context.processingDir, source, force) {
-            if (it.action == FetchStatus.Action.SubscriptionInfo) {
-                subscriptionInfo = it
-                return@fetchAndValid
-            }
+        for ((index, url) in candidates.withIndex()) {
+            var subscriptionInfo: FetchStatus? = null
+            var cb = callback
 
             try {
-                cb?.updateStatus(it)
+                Clash.fetchAndValid(context.processingDir, url, force) {
+                    if (it.action == FetchStatus.Action.SubscriptionInfo) {
+                        subscriptionInfo = it
+                        return@fetchAndValid
+                    }
+
+                    try {
+                        cb?.updateStatus(it)
+                    } catch (e: Exception) {
+                        cb = null
+
+                        Log.w("Report fetch status: $e", e)
+                    }
+                }.await()
+
+                return subscriptionInfo
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                cb = null
+                lastError = e
 
-                Log.w("Report fetch status: $e", e)
+                Log.w("Fetch profile failed (${index + 1}/${candidates.size}) $url: $e", e)
+
+                if (index == candidates.lastIndex) {
+                    throw e
+                }
             }
-        }.await()
+        }
 
-        return subscriptionInfo
+        throw lastError ?: IllegalStateException("Fetch profile failed")
     }
 
     suspend fun delete(context: Context, uuid: UUID) {
