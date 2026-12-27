@@ -9,6 +9,8 @@ on:
 jobs:
   BuildCustom:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v6
@@ -79,3 +81,32 @@ jobs:
             app/build/outputs/apk/meta/release/*.apk
             app/build/outputs/apk/meta/release/output-metadata.json
           if-no-files-found: error
+
+      - name: Publish GitHub Release and update metadata
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          META=app/build/outputs/apk/meta/release/output-metadata.json
+          VERSION=$(jq -r '.elements[0].versionName' "$META")
+          CODE=$(jq -r '.elements[0].versionCode' "$META")
+          APK=$(ls app/build/outputs/apk/meta/release/*.apk | head -n1)
+          cp "$APK" clash-remove-arm64-v8a.apk
+          TAG="app-v$VERSION"
+          gh release create "$TAG" clash-remove-arm64-v8a.apk \
+            --title "clash remove v$VERSION" \
+            --notes "自动构建：versionCode $CODE" \
+            --latest || gh release upload "$TAG" clash-remove-arm64-v8a.apk --clobber
+          {
+            echo "{\"versionCode\":$CODE,\"versionName\":\"$VERSION\",\"tag\":\"$TAG\",\"asset\":\"clash-remove-arm64-v8a.apk\"}"
+          } > "$RUNNER_TEMP/update.json"
+          TMP=$(mktemp -d)
+          cd "$TMP"
+          git init -q
+          git checkout -q -b update
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          cp "$RUNNER_TEMP/update.json" .
+          git add update.json
+          git commit -q -m "update metadata v$VERSION"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" update
+          cat update.json

@@ -22,6 +22,7 @@ import com.github.kr328.clash.design.MainDesign
 import com.github.kr328.clash.design.ui.ToastDuration
 import com.github.kr328.clash.service.DefaultSubscription
 import com.github.kr328.clash.service.model.Profile
+import com.github.kr328.clash.util.AppUpdater
 import com.github.kr328.clash.util.startClashService
 import com.github.kr328.clash.util.stopClashService
 import com.github.kr328.clash.util.withClash
@@ -66,13 +67,18 @@ class MainActivity : BaseActivity<MainDesign>() {
 
         lifecycleScope.launch { maybeAutoCheckUpdate() }
 
+        lifecycleScope.launch { AppUpdater.checkAndUpdate(this@MainActivity) }
+
         val ticker = ticker(TimeUnit.SECONDS.toMillis(1))
 
         while (isActive) {
             select<Unit> {
                 events.onReceive {
                     when (it) {
-                        Event.ActivityStart,
+                        Event.ActivityStart -> {
+                            design.fetch()
+                            lifecycleScope.launch { AppUpdater.handlePendingInstall(this@MainActivity) }
+                        }
                         Event.ServiceRecreated,
                         Event.ClashStop, Event.ClashStart,
                         Event.ProfileLoaded, Event.ProfileChanged -> design.fetch()
