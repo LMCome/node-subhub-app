@@ -1,0 +1,136 @@
+name: Sync Upstream Release
+
+on:
+  schedule:
+    # 每周一 20:00 (北京时间) 检查官方最新 Release
+    - cron: '0 12 * * 1'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Upstream release tag (e.g. v2.11.39), empty = latest'
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  Sync:
+    runs-on: ubuntu-latest
+    env:
+      UPSTREAM: https://github.com/MetaCubeX/ClashMetaForAndroid.git
+    steps:
+      - name: Checkout custom
+        uses: actions/checkout@v6
+        with:
+          ref: custom
+          fetch-depth: 0
+
+      - name: Fetch upstream and rebase custom commits
+        id: upstream
+        run: |
+          git remote add upstream "$UPSTREAM" || true
+          git fetch upstream --tags --force
+          BASE=$(tr -d '[:space:]' < .github/custom-base)
+          NEW="${{ inputs.tag }}"
+          if [ -z "$NEW" ]; then
+            NEW=$(git tag -l 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+          fi
+          echo "base=$BASE new=$NEW"
+          if [ -z "$NEW" ] || [ "$NEW" = "$BASE" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "Already on latest upstream release ($BASE)"
+            exit 0
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          echo "base=$BASE" >> "$GITHUB_OUTPUT"
+          echo "new=$NEW" >> "$GITHUB_OUTPUT"
+          ORIGIN_SHA=$(git ls-remote origin refs/heads/custom | cut -f1)
+          echo "origin_sha=$ORIGIN_SHA" >> "$GITHUB_OUTPUT"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git rebase --onto "$NEW" "$BASE"
+          echo "$NEW" > .github/custom-base
+          git add .github/custom-base
+          git commit -m "chore: sync upstream $NEW [skip ci]"
+
+      - name: Checkout submodules
+        if: steps.upstream.outputs.skip == 'false'
+        run: git submodule update --init --recursive --force
+
+      - name: Setup Java
+        if: steps.upstream.outputs.skip == 'false'
+        uses: actions/setup-java@v5
+        with:
+          distribution: "temurin"
+          java-version: 21
+
+      - name: Setup Gradle
+        if: steps.upstream.outputs.skip == 'false'
+        uses: gradle/actions/setup-gradle@v5
+
+      - name: Setup Go
+        if: steps.upstream.outputs.skip == 'false'
+        uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
+        with:
+          go-download-base-url: 'https://github.com/MetaCubeX/go/releases/download/build'
+          go-version: '1.26'
+
+      - name: Apply Patches
+        if: steps.upstream.outputs.skip == 'false'
+        run: |
+          cd $(go env GOROOT)
+          for p in $GITHUB_WORKSPACE/.github/patch/*.patch; do patch --verbose -p 1 < "$p"; done
+
+      - uses: actions/cache@v5
+        if: steps.upstream.outputs.skip == 'false'
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-go-
+
+      - name: Update CA
+        if: steps.upstream.outputs.skip == 'false'
+        run: |
+          sudo apt-get update && sudo apt-get install -y ca-certificates
+          sudo update-ca-certificates
+          cp -f /etc/ssl/certs/ca-certificates.crt core/src/foss/golang/clash/component/ca/ca-certificates.crt
+
+      - name: Restore signing
+        if: steps.upstream.outputs.skip == 'false'
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_B64" | base64 -d > release.keystore
+          {
+            echo "keystore.password=$SIGNING_STORE_PASSWORD"
+            echo "key.alias=$SIGNING_KEY_ALIAS"
+            echo "key.password=$SIGNING_KEY_PASSWORD"
+          } > signing.properties
+          ls -l release.keystore signing.properties
+
+      - name: Build arm64 release
+        if: steps.upstream.outputs.skip == 'false'
+        run: ./gradlew --no-daemon app:assembleMetaRelease
+
+      - name: Upload APK artifact
+        if: steps.upstream.outputs.skip == 'false'
+        uses: actions/upload-artifact@v4
+        with:
+          name: nodesubhub-arm64-release
+          path: |
+            app/build/outputs/apk/meta/release/*.apk
+            app/build/outputs/apk/meta/release/output-metadata.json
+          if-no-files-found: error
+
+      - name: Push custom only after successful build
+        if: steps.upstream.outputs.skip == 'false'
+        run: |
+          git push \
+            --force-with-lease=refs/heads/custom:${{ steps.upstream.outputs.origin_sha }} \
+            origin HEAD:refs/heads/custom
