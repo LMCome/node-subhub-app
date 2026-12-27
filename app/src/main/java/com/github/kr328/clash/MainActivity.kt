@@ -27,6 +27,7 @@ import com.github.kr328.clash.util.stopClashService
 import com.github.kr328.clash.util.withClash
 import com.github.kr328.clash.util.withProfile
 import com.github.kr328.clash.core.bridge.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -43,10 +44,21 @@ private const val AUTO_CHECK_LAST_AT = "last_check_at"
 private const val AUTO_CHECK_INTERVAL_MS = 60L * 60L * 1000L
 
 class MainActivity : BaseActivity<MainDesign>() {
+    @Volatile
+    private var defaultProfileImporting = false
+
     override suspend fun main() {
         val design = MainDesign(this)
 
-        lifecycleScope.launch { ensureDefaultProfile() }
+        lifecycleScope.launch {
+            defaultProfileImporting = true
+            try {
+                ensureDefaultProfile()
+            } finally {
+                defaultProfileImporting = false
+            }
+            design.fetch()
+        }
 
         setContentDesign(design)
 
@@ -123,16 +135,15 @@ class MainActivity : BaseActivity<MainDesign>() {
 
             setProfileName(active?.name)
             setProfileSubtext(
-                active?.let {
-                    if (it.updatedAt > 0L) {
-                        getString(
-                            DesignR.string.format_profile_updated,
-                            it.name,
-                            SimpleDateFormat("M月d日 HH:mm", Locale.getDefault()).format(Date(it.updatedAt))
-                        )
-                    } else {
-                        getString(DesignR.string.profile_never_updated, it.name)
-                    }
+                when {
+                    active != null && active.updatedAt > 0L -> getString(
+                        DesignR.string.format_profile_updated,
+                        active.name,
+                        SimpleDateFormat("M月d日 HH:mm", Locale.getDefault()).format(Date(active.updatedAt))
+                    )
+                    active != null -> getString(DesignR.string.profile_never_updated, active.name)
+                    defaultProfileImporting -> getString(DesignR.string.profile_initializing)
+                    else -> null
                 }
             )
         }
@@ -143,10 +154,16 @@ class MainActivity : BaseActivity<MainDesign>() {
             val all = withProfile { queryAll() }
             val existing = all.firstOrNull { it.source == DefaultSubscription.PRIMARY_URL }
 
-            // 已就绪：已导入、无待提交修改、间隔正确且已激活
+            // 已就绪：已导入、无待提交修改、间隔正确
             if (existing != null && existing.imported && !existing.pending &&
-                existing.interval == DefaultSubscription.UPDATE_INTERVAL_MS && existing.active
-            ) return
+                existing.interval == DefaultSubscription.UPDATE_INTERVAL_MS
+            ) {
+                // 仅在没有激活配置时才自动选中，不抢用户手动选的其他配置
+                if (all.none { it.active }) {
+                    withProfile { setActive(existing) }
+                }
+                return
+            }
 
             val name = existing?.name?.takeIf { it.isNotBlank() }
                 ?: getString(DesignR.string.default_profile_name)
@@ -168,12 +185,19 @@ class MainActivity : BaseActivity<MainDesign>() {
             }
 
             val profile = withProfile { queryByUUID(uuid) }
+            val hasActive = withProfile { queryActive() } != null
 
-            if (profile != null && profile.imported && !profile.active) {
+            if (profile != null && profile.imported && !hasActive) {
                 withProfile { setActive(profile) }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w("Ensure default profile failed: $e", e)
+
+            withContext(Dispatchers.Main) {
+                design?.showToast(DesignR.string.subscription_init_failed, ToastDuration.Long)
+            }
         }
     }
 
@@ -192,6 +216,8 @@ class MainActivity : BaseActivity<MainDesign>() {
             prefs.edit().putLong(AUTO_CHECK_LAST_AT, now).apply()
 
             withProfile { update(active.uuid) }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w("Auto check update failed: $e", e)
         }
