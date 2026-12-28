@@ -21,6 +21,7 @@ import com.github.kr328.clash.common.util.ticker
 import com.github.kr328.clash.design.MainDesign
 import com.github.kr328.clash.design.ui.ToastDuration
 import com.github.kr328.clash.service.DefaultSubscription
+import com.github.kr328.clash.service.NodeTimeStore
 import com.github.kr328.clash.service.model.Profile
 import com.github.kr328.clash.util.AppUpdater
 import com.github.kr328.clash.util.startClashService
@@ -50,6 +51,13 @@ class MainActivity : BaseActivity<MainDesign>() {
 
     override suspend fun main() {
         val design = MainDesign(this)
+
+        design.setFooter(
+            getString(
+                DesignR.string.app_footer,
+                packageManager.getPackageInfo(packageName, 0).versionName
+            )
+        )
 
         lifecycleScope.launch {
             defaultProfileImporting = true
@@ -140,12 +148,13 @@ class MainActivity : BaseActivity<MainDesign>() {
             val active = queryActive()
 
             setProfileName(active?.name)
+            val updatedAt = active?.let { NodeTimeStore.read(this@MainActivity, it.uuid) ?: it.updatedAt }
             setProfileSubtext(
                 when {
-                    active != null && active.updatedAt > 0L -> getString(
+                    active != null && updatedAt != null && updatedAt > 0L -> getString(
                         DesignR.string.format_profile_updated,
                         active.name,
-                        SimpleDateFormat("M月d日 HH:mm", Locale.getDefault()).format(Date(active.updatedAt))
+                        SimpleDateFormat("M月d日 HH:mm", Locale.getDefault()).format(Date(updatedAt))
                     )
                     active != null -> getString(DesignR.string.profile_never_updated, active.name)
                     defaultProfileImporting -> getString(DesignR.string.profile_initializing)

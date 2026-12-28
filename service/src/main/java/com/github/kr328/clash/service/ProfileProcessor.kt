@@ -50,6 +50,8 @@ object ProfileProcessor {
                 val force = snapshot.type != Profile.Type.File
                 val subscriptionInfo = fetchProfile(context, snapshot.source, force, callback)
 
+                NodeTimeStore.record(context, snapshot.uuid)
+
                 profileLock.withLock {
                     if (PendingDao().queryByUUID(snapshot.uuid) == snapshot) {
                         context.importedDir.resolve(snapshot.uuid.toString()).deleteRecursively()
@@ -108,6 +110,8 @@ object ProfileProcessor {
                 Clash.setAgeSecretKey(snapshot.ageSecretKey?.takeIf { it.isNotBlank() })
 
                 val subscriptionInfo = fetchProfile(context, snapshot.source, true, callback)
+
+                NodeTimeStore.record(context, snapshot.uuid)
 
                 profileLock.withLock {
                     val imported = ImportedDao().queryByUUID(snapshot.uuid)
