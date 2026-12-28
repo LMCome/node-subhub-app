@@ -9,6 +9,8 @@
     <string name="profile_never_updated">%1$s · 尚未更新</string>
     <string name="profile_initializing">正在获取每日节点订阅…</string>
     <string name="subscription_init_failed">每日节点订阅获取失败，请联网后重新打开 App</string>
+    <string name="format_profile_updating">%1$s · 正在更新节点…</string>
+    <string name="subscription_update_failed">节点更新失败，已保留原节点</string>
     <string name="app_footer">clash remove v%1$s · © 2026 羊不过二月</string>
 
     <string name="stopped">Stopped</string>

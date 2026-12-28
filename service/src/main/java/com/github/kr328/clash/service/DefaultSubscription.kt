@@ -8,8 +8,6 @@ object DefaultSubscription {
 
     val FALLBACK_URLS = listOf(
         "https://ghproxy.net/https://raw.githubusercontent.com/LMCome/node-subhub/main/latest-mobile.yaml",
-        "https://testingcf.jsdelivr.net/gh/LMCome/node-subhub@main/latest-mobile.yaml",
-        "https://gcore.jsdelivr.net/gh/LMCome/node-subhub@main/latest-mobile.yaml",
     )
 
     // 12 小时自动更新

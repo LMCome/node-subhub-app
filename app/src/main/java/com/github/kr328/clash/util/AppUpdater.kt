@@ -53,8 +53,6 @@ object AppUpdater {
         "https://gh-proxy.com/https://raw.githubusercontent.com/LMCome/node-subhub-app/update/update.json"
     private val META_FALLBACK_URLS = listOf(
         "https://ghproxy.net/https://raw.githubusercontent.com/LMCome/node-subhub-app/update/update.json",
-        "https://testingcf.jsdelivr.net/gh/LMCome/node-subhub-app@update/update.json",
-        "https://gcore.jsdelivr.net/gh/LMCome/node-subhub-app@update/update.json",
     )
 
     private data class UpdateInfo(
@@ -79,13 +77,14 @@ object AppUpdater {
     private var activeDownload: Job? = null
 
     /**
-     * 打开 App 时调用一次：发现新版本就弹不可关闭的强制更新弹窗（仅一个「立即更新」按钮）。
+     * 打开/切回 App 时调用：发现新版本就弹不可关闭的强制更新弹窗（仅一个「立即更新」按钮）。
+     * @return true 表示有新版正在强制更新（调用方应跳过节点更新）
      */
-    suspend fun checkAndUpdate(activity: Activity) {
+    suspend fun checkAndUpdate(activity: Activity): Boolean {
         try {
-            mutex.withLock {
-                if (activity.isFinishing || activity.isDestroyed) return
-                if (currentUi?.dialog?.isShowing == true) return
+            return mutex.withLock {
+                if (activity.isFinishing || activity.isDestroyed) return@withLock false
+                if (currentUi?.dialog?.isShowing == true) return@withLock true
 
                 val prefs = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 val currentCode = BuildConfig.VERSION_CODE
@@ -109,16 +108,18 @@ object AppUpdater {
                     pendingCode > currentCode && pendingPath != null && File(pendingPath).isFile ->
                         UpdateInfo(pendingCode, pendingName, "", "", pendingNotes)
                     else -> null
-                } ?: return
+                } ?: return@withLock false
 
                 withContext(Dispatchers.Main) {
                     showUpdateDialog(activity, target)
                 }
+                currentUi?.dialog?.isShowing == true
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.w("App update check failed: $e", e)
+            return false
         }
     }
 

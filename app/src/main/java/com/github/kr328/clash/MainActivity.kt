@@ -41,13 +41,14 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 import com.github.kr328.clash.design.R as DesignR
 
-private const val AUTO_CHECK_PREFS = "auto_check"
-private const val AUTO_CHECK_LAST_AT = "last_check_at"
-private const val AUTO_CHECK_INTERVAL_MS = 60L * 60L * 1000L
-
 class MainActivity : BaseActivity<MainDesign>() {
     @Volatile
     private var defaultProfileImporting = false
+
+    @Volatile
+    private var subscriptionUpdating = false
+
+    private var foregroundCheckRunning = false
 
     override suspend fun main() {
         val design = MainDesign(this)
@@ -73,10 +74,6 @@ class MainActivity : BaseActivity<MainDesign>() {
 
         design.fetch()
 
-        lifecycleScope.launch { maybeAutoCheckUpdate() }
-
-        lifecycleScope.launch { AppUpdater.checkAndUpdate(this@MainActivity) }
-
         val ticker = ticker(TimeUnit.SECONDS.toMillis(1))
 
         while (isActive) {
@@ -86,6 +83,7 @@ class MainActivity : BaseActivity<MainDesign>() {
                         Event.ActivityStart -> {
                             design.fetch()
                             lifecycleScope.launch { AppUpdater.handlePendingInstall(this@MainActivity) }
+                            lifecycleScope.launch { onAppForegrounded() }
                         }
                         Event.ServiceRecreated,
                         Event.ClashStop, Event.ClashStart,
@@ -151,6 +149,10 @@ class MainActivity : BaseActivity<MainDesign>() {
             val updatedAt = active?.let { NodeTimeStore.read(this@MainActivity, it.uuid) ?: it.updatedAt }
             setProfileSubtext(
                 when {
+                    active != null && subscriptionUpdating -> getString(
+                        DesignR.string.format_profile_updating,
+                        active.name
+                    )
                     active != null && updatedAt != null && updatedAt > 0L -> getString(
                         DesignR.string.format_profile_updated,
                         active.name,
@@ -216,25 +218,60 @@ class MainActivity : BaseActivity<MainDesign>() {
         }
     }
 
-    private suspend fun maybeAutoCheckUpdate() {
+    private suspend fun onAppForegrounded() {
+        if (foregroundCheckRunning) return
+        foregroundCheckRunning = true
         try {
-            val prefs = getSharedPreferences(AUTO_CHECK_PREFS, Context.MODE_PRIVATE)
-            val now = System.currentTimeMillis()
+            // 先检查 App 版本：有新版就弹强制更新窗，此时先不更新节点
+            val hasAppUpdate = AppUpdater.checkAndUpdate(this)
+            if (hasAppUpdate) return
+            // 再检查每日节点订阅
+            updateSubscriptionOnForeground()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("Foreground check failed: $e", e)
+        } finally {
+            foregroundCheckRunning = false
+        }
+    }
 
-            if (now - prefs.getLong(AUTO_CHECK_LAST_AT, 0L) < AUTO_CHECK_INTERVAL_MS) return
+    private suspend fun updateSubscriptionOnForeground() {
+        if (subscriptionUpdating) return
 
+        try {
             val active = withProfile { queryActive() } ?: return
 
             if (active.type != Profile.Type.Url || !active.imported) return
             if (active.source != DefaultSubscription.PRIMARY_URL) return
 
-            prefs.edit().putLong(AUTO_CHECK_LAST_AT, now).apply()
+            subscriptionUpdating = true
+            design?.fetch()
 
-            withProfile { update(active.uuid) }
+            var failed = false
+            try {
+                withProfile { update(active.uuid) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failed = true
+                Log.w("Auto subscription update failed: $e", e)
+            } finally {
+                subscriptionUpdating = false
+            }
+
+            design?.fetch()
+
+            if (failed) {
+                withContext(Dispatchers.Main) {
+                    design?.showToast(DesignR.string.subscription_update_failed, ToastDuration.Long)
+                }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w("Auto check update failed: $e", e)
+            subscriptionUpdating = false
+            Log.w("Auto subscription update failed: $e", e)
         }
     }
 
