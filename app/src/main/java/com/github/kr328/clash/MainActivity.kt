@@ -297,6 +297,11 @@ class MainActivity : BaseActivity<MainDesign>() {
         setupShortcuts()
     }
 
+    override fun onDestroy() {
+        AppUpdater.onActivityDestroyed(this)
+        super.onDestroy()
+    }
+
     private fun setupShortcuts() {
         // Skip dynamic shortcut setup when the app icon is hidden.
         if (uiStore.hideAppIcon) return
