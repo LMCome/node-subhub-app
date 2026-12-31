@@ -156,10 +156,10 @@ class ProfileWorker : BaseService() {
         }
     }
 
-    private fun resultBuilder(id: Int, uuid: UUID): NotificationCompat.Builder {
+    private fun resultBuilder(requestId: Int, uuid: UUID): NotificationCompat.Builder {
         val intent = PendingIntent.getActivity(
             this,
-            id,
+            requestId,
             Intent().setComponent(Components.PROPERTIES_ACTIVITY).setUUID(uuid),
             pendingIntentFlags(PendingIntent.FLAG_UPDATE_CURRENT)
         )
@@ -174,32 +174,32 @@ class ProfileWorker : BaseService() {
     }
 
     private fun completed(uuid: UUID, name: String) {
-        val id = UndefinedIds.next()
+        val requestId = UndefinedIds.next()
 
-        val notification = resultBuilder(id, uuid)
+        val notification = resultBuilder(requestId, uuid)
             .setContentTitle(getString(R.string.update_successfully))
             .setContentText(getString(R.string.format_update_complete, name))
             .build()
 
         NotificationManagerCompat.from(this)
-            .notify(id, notification)
+            .notify(uuid.toString(), R.id.nf_profile_result, notification)
 
         sendProfileUpdateCompleted(uuid)
     }
 
     private fun failed(uuid: UUID, name: String, reason: String) {
-        val id = UndefinedIds.next()
+        val requestId = UndefinedIds.next()
 
         val content = getString(R.string.format_update_failure, name, reason)
 
-        val notification = resultBuilder(id, uuid)
+        val notification = resultBuilder(requestId, uuid)
             .setContentTitle(getString(R.string.update_failure))
             .setContentText(content)
             .setStyle(NotificationCompat.BigTextStyle().bigText(content))
             .build()
 
         NotificationManagerCompat.from(this)
-            .notify(id, notification)
+            .notify(uuid.toString(), R.id.nf_profile_result, notification)
 
         sendProfileUpdateFailed(uuid, reason)
     }

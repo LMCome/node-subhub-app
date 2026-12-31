@@ -131,6 +131,22 @@ class ProfileManager(private val context: Context) : IProfileManager,
         scheduleUpdate(uuid, true)
     }
 
+    override suspend fun updateSilently(uuid: UUID) {
+        val imported = ImportedDao().queryByUUID(uuid) ?: return
+
+        try {
+            ProfileProcessor.update(context, uuid, null)
+
+            ImportedDao().queryByUUID(uuid)?.also {
+                ProfileReceiver.scheduleNext(context, it)
+            }
+        } catch (e: Exception) {
+            ProfileReceiver.scheduleRetry(context, imported)
+
+            throw e
+        }
+    }
+
     override suspend fun commit(uuid: UUID, callback: IFetchObserver?) {
         ProfileProcessor.apply(context, uuid, callback)
 

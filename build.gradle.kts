@@ -58,8 +58,8 @@ subprojects {
             minSdk = 21
             targetSdk = 35
 
-versionName = "1.0.7a"
-            versionCode = 10008
+versionName = "1.0.7b"
+            versionCode = 10009
 
             resValue("string", "release_name", "v$versionName")
             resValue("integer", "release_code", "$versionCode")

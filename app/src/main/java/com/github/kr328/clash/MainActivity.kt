@@ -250,7 +250,7 @@ class MainActivity : BaseActivity<MainDesign>() {
 
             var failed = false
             try {
-                withProfile { update(active.uuid) }
+                withProfile { updateSilently(active.uuid) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
